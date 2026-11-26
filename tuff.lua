@@ -50,8 +50,8 @@ local UserInputService = game:GetService("UserInputService")
 local Lighting         = game:GetService("Lighting")
 
 local Window = Library:CreateWindow({
-    Title = "N0EZ HUB",
-    Footer = "mister robot",
+    Title = "67k Tools",
+    Footer = "Obsidian template",
     NotifySide = "Right",
     ShowCustomCursor = true,
 })
@@ -577,4 +577,4 @@ ThemeManager:SetFolder("67kTools")
 SaveManager:SetFolder("67kTools/main")
 SaveManager:BuildConfigSection(Tabs.Settings)
 ThemeManager:ApplyToTab(Tabs.Settings)
-SaveManager:LoadAutoloadConfig()4
+SaveManager:LoadAutoloadConfig()
