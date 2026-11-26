@@ -1,1 +1,580 @@
-loadstring(game:HttpGet("https://flowauth.net/v1/loaders/133de034c3da7d74299ad0ec8f24c686.lua"))()
+-- N0EZ HUB (Luau), Obsidian UI
+
+-- ===== Changelog: edit this list on updates =====
+local CHANGELOG = {
+    "v1.0 - Initial release: Main, Player, ESP, Camera, Bypass tabs",
+    "v1.0 - Larry ESP: box, tracer, distance text on model \"Mutant\"",
+    "v1.0 - Camera: custom FOV, Fullbright",
+    "v1.0 - Bypass: Anticheat Bypass (Adonis), Velocity Manipulation (noclip)",
+    "v1.0 - Player: Speedhack (tpwalk), Force FOV",
+}
+
+-- ===== Game gate =====
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local ALLOWED_GAME_ID = 4987467534 -- Residence Massacre
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+while not LocalPlayer do
+    Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
+    LocalPlayer = Players.LocalPlayer
+end
+
+if game.GameId ~= ALLOWED_GAME_ID then
+    LocalPlayer:Kick("N0EZ HUB: game not supported")
+    return
+end
+
+-- ===== Username blocklist =====
+local BLOCKED_USERNAMES = {
+    ["tsarinam"] = true,
+    ["mistergamer_67"] = true,
+}
+
+if BLOCKED_USERNAMES[string.lower(LocalPlayer.Name)] then
+    LocalPlayer:Kick("Heh, Tried patching, Not today buddy.")
+    return
+end
+
+-- ===== Library =====
+local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
+local Library      = loadstring(game:HttpGet(repo .. "Library.lua"))()
+local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
+local SaveManager  = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
+
+local Options = Library.Options
+local Toggles = Library.Toggles
+
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting         = game:GetService("Lighting")
+
+local Window = Library:CreateWindow({
+    Title = "N0EZ HUB",
+    Footer = "mister robot",
+    NotifySide = "Right",
+    ShowCustomCursor = true,
+})
+
+local Tabs = {
+    Main      = Window:AddTab("Main", "user"),
+    Player    = Window:AddTab("Player", "footprints"),
+    ESP       = Window:AddTab("ESP", "eye"),
+    Camera    = Window:AddTab("Camera", "camera"),
+    Bypass    = Window:AddTab("Bypass", "shield"),
+    Changelog = Window:AddTab("Changelog", "scroll-text"),
+    Settings  = Window:AddTab("UI Settings", "settings"),
+}
+
+-- ===== Main tab: add groupboxes and controls here =====
+-- local Group = Tabs.Main:AddLeftGroupbox("Group name")
+-- Group:AddToggle("MyToggle", { Text = "My toggle", Default = false })
+
+-- ===== Player tab =====
+local SpeedhackConnection
+local ForceFovOriginal   -- number, nil while Force FOV is off
+local ForceFovConnection
+
+-- ----- Speedhack (tpwalk) -----
+-- Moves the character by stepping HumanoidRootPart.CFrame along the move direction each frame,
+-- instead of changing Humanoid.WalkSpeed, which some anticheats read directly.
+local function speedhackStop()
+    if SpeedhackConnection then
+        SpeedhackConnection:Disconnect()
+        SpeedhackConnection = nil
+    end
+end
+
+local function speedhackStart()
+    speedhackStop()
+    SpeedhackConnection = RunService.Heartbeat:Connect(function(dt)
+        local character = LocalPlayer.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        if not (humanoid and root) or humanoid.Health <= 0 then return end
+
+        local move = humanoid.MoveDirection
+        if move.Magnitude > 0 then
+            root.CFrame = root.CFrame + move.Unit * Options.SpeedhackValue.Value * dt
+        end
+    end)
+end
+
+-- ----- Force FOV -----
+local function forceFovStop()
+    if ForceFovConnection then
+        ForceFovConnection:Disconnect()
+        ForceFovConnection = nil
+    end
+    local camera = workspace.CurrentCamera
+    if camera and ForceFovOriginal then camera.FieldOfView = ForceFovOriginal end
+    ForceFovOriginal = nil
+end
+
+local function forceFovStart()
+    forceFovStop()
+    ForceFovConnection = RunService.RenderStepped:Connect(function()
+        local camera = workspace.CurrentCamera
+        if not camera then return end
+        if ForceFovOriginal == nil then ForceFovOriginal = camera.FieldOfView end
+        camera.FieldOfView = Options.ForceFovValue.Value
+    end)
+end
+
+local PlayerGroup = Tabs.Player:AddLeftGroupbox("Player")
+
+PlayerGroup:AddToggle("Speedhack", {
+    Text = "Speedhack",
+    Default = false,
+    Tooltip = "tpwalk: steps your position along your move direction each frame",
+    Callback = function(enabled)
+        if enabled then speedhackStart() else speedhackStop() end
+    end,
+})
+PlayerGroup:AddSlider("SpeedhackValue", {
+    Text = "Speed",
+    Default = 32, Min = 16, Max = 300, Rounding = 0,
+    Suffix = " st/s",
+    Tooltip = "Uncalibrated: high values are easier for the game to detect",
+})
+
+PlayerGroup:AddToggle("ForceFov", {
+    Text = "Force FOV",
+    Default = false,
+    Callback = function(enabled)
+        if enabled then forceFovStart() else forceFovStop() end
+    end,
+})
+PlayerGroup:AddSlider("ForceFovValue", {
+    Text = "Forced FOV",
+    Default = 90, Min = 30, Max = 120, Rounding = 0,
+    Suffix = "°",
+})
+
+-- ===== ESP tab =====
+local LARRY_MODEL_NAME  = "Mutant"
+local LARRY_COLOR       = Color3.fromRGB(255, 0, 0)
+local LARRY_MAX_TRACKED = 100
+
+local LarryEntries = {}        -- [Model] = { Box, Tracer, Text }
+local LarryTrackedCount = 0
+local LarryConnections = {}
+
+local function destroyDrawing(drawing)
+    if not pcall(function() drawing:Remove() end) then
+        pcall(function() drawing:Destroy() end)
+    end
+end
+
+local function larryAddModel(model)
+    if LarryEntries[model] or LarryTrackedCount >= LARRY_MAX_TRACKED then return end
+
+    local box = Drawing.new("Square")
+    box.Filled = false
+    box.Thickness = 1.5
+    box.Color = LARRY_COLOR
+    box.Visible = false
+
+    local tracer = Drawing.new("Line")
+    tracer.Thickness = 1.5
+    tracer.Color = LARRY_COLOR
+    tracer.Visible = false
+
+    local text = Drawing.new("Text")
+    text.Center = true
+    text.Outline = true
+    text.Size = 14
+    text.Color = LARRY_COLOR
+    text.Visible = false
+
+    LarryEntries[model] = { Box = box, Tracer = tracer, Text = text }
+    LarryTrackedCount += 1
+end
+
+local function larryRemoveModel(model)
+    local entry = LarryEntries[model]
+    if not entry then return end
+    destroyDrawing(entry.Box)
+    destroyDrawing(entry.Tracer)
+    destroyDrawing(entry.Text)
+    LarryEntries[model] = nil
+    LarryTrackedCount -= 1
+end
+
+local function larryHide(entry)
+    entry.Box.Visible = false
+    entry.Tracer.Visible = false
+    entry.Text.Visible = false
+end
+
+local function larryRender()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local viewport = camera.ViewportSize
+    local origin = Vector2.new(viewport.X / 2, viewport.Y)
+
+    for model, entry in pairs(LarryEntries) do
+        local ok, cf, size = pcall(model.GetBoundingBox, model)
+        if not ok or size.Magnitude <= 0 then
+            larryHide(entry)
+            continue
+        end
+
+        local minX, minY = math.huge, math.huge
+        local maxX, maxY = -math.huge, -math.huge
+        local allInFront = true
+        for ix = -1, 1, 2 do
+            for iy = -1, 1, 2 do
+                for iz = -1, 1, 2 do
+                    local corner = cf * CFrame.new(size.X / 2 * ix, size.Y / 2 * iy, size.Z / 2 * iz)
+                    local point = camera:WorldToViewportPoint(corner.Position)
+                    if point.Z <= 0 then
+                        allInFront = false
+                    else
+                        minX = math.min(minX, point.X)
+                        minY = math.min(minY, point.Y)
+                        maxX = math.max(maxX, point.X)
+                        maxY = math.max(maxY, point.Y)
+                    end
+                end
+            end
+        end
+
+        local finite = minX == minX and minY == minY and maxX == maxX and maxY == maxY
+            and math.abs(minX) < 1e6 and math.abs(minY) < 1e6
+            and math.abs(maxX) < 1e6 and math.abs(maxY) < 1e6
+        if not allInFront or not finite then
+            larryHide(entry)
+            continue
+        end
+
+        local centerX = (minX + maxX) / 2
+        local distance = (camera.CFrame.Position - cf.Position).Magnitude
+
+        entry.Box.Position = Vector2.new(minX, minY)
+        entry.Box.Size = Vector2.new(maxX - minX, maxY - minY)
+        entry.Box.Visible = true
+
+        entry.Tracer.From = origin
+        entry.Tracer.To = Vector2.new(centerX, maxY)
+        entry.Tracer.Visible = true
+
+        entry.Text.Text = string.format("LARRY (%d studs)", math.floor(distance + 0.5))
+        entry.Text.Position = Vector2.new(centerX, minY - 16)
+        entry.Text.Visible = true
+    end
+end
+
+local function larryStop()
+    for _, connection in ipairs(LarryConnections) do connection:Disconnect() end
+    table.clear(LarryConnections)
+    for model in pairs(LarryEntries) do larryRemoveModel(model) end
+end
+
+local function larryStart()
+    larryStop()
+    for _, descendant in ipairs(workspace:GetDescendants()) do
+        if descendant.Name == LARRY_MODEL_NAME and descendant:IsA("Model") then
+            larryAddModel(descendant)
+        end
+    end
+    table.insert(LarryConnections, workspace.DescendantAdded:Connect(function(descendant)
+        if descendant.Name == LARRY_MODEL_NAME and descendant:IsA("Model") then
+            larryAddModel(descendant)
+        end
+    end))
+    table.insert(LarryConnections, workspace.DescendantRemoving:Connect(function(descendant)
+        if LarryEntries[descendant] then larryRemoveModel(descendant) end
+    end))
+    table.insert(LarryConnections, RunService.RenderStepped:Connect(larryRender))
+end
+
+local EspGroup = Tabs.ESP:AddLeftGroupbox("ESP")
+
+EspGroup:AddToggle("LarryEsp", {
+    Text = "Larry ESP",
+    Default = false,
+    Tooltip = "Red box, tracer and distance text on every model named Mutant",
+    Callback = function(enabled)
+        if not enabled then
+            larryStop()
+            return
+        end
+        if not (Drawing and Drawing.new) then
+            Toggles.LarryEsp:SetValue(false)
+            Library:Notify({ Title = "Larry ESP", Description = "Your executor has no Drawing library", Time = 5 })
+            return
+        end
+        local ok, err = pcall(larryStart)
+        if not ok then
+            larryStop()
+            Toggles.LarryEsp:SetValue(false)
+            Library:Notify({ Title = "Larry ESP", Description = "Failed: " .. tostring(err), Time = 6 })
+        end
+    end,
+})
+
+-- ===== Camera tab =====
+local FovOriginal          -- number, nil while FOV override is off
+local FullbrightOriginal   -- table of saved Lighting values, nil while Fullbright is off
+local CameraConnection
+
+local function restoreFov()
+    local camera = workspace.CurrentCamera
+    if camera and FovOriginal then camera.FieldOfView = FovOriginal end
+    FovOriginal = nil
+end
+
+local function restoreFullbright()
+    if FullbrightOriginal then
+        for property, value in pairs(FullbrightOriginal) do
+            Lighting[property] = value
+        end
+    end
+    FullbrightOriginal = nil
+end
+
+local function applyFov()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    if FovOriginal == nil then FovOriginal = camera.FieldOfView end
+    camera.FieldOfView = Options.FovValue.Value
+end
+
+local function applyFullbright()
+    if FullbrightOriginal == nil then
+        FullbrightOriginal = {
+            Brightness     = Lighting.Brightness,
+            ClockTime      = Lighting.ClockTime,
+            FogEnd         = Lighting.FogEnd,
+            GlobalShadows  = Lighting.GlobalShadows,
+            Ambient        = Lighting.Ambient,
+            OutdoorAmbient = Lighting.OutdoorAmbient,
+        }
+    end
+    Lighting.Brightness     = 2
+    Lighting.ClockTime      = 14
+    Lighting.FogEnd         = 100000
+    Lighting.GlobalShadows  = false
+    Lighting.Ambient        = Color3.fromRGB(178, 178, 178)
+    Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
+end
+
+local CameraGroup   = Tabs.Camera:AddLeftGroupbox("Camera")
+local LightingGroup = Tabs.Camera:AddRightGroupbox("Lighting")
+
+CameraGroup:AddToggle("FovEnabled", {
+    Text = "Custom FOV",
+    Default = false,
+    Callback = function(enabled)
+        if not enabled then restoreFov() end
+    end,
+})
+
+CameraGroup:AddSlider("FovValue", {
+    Text = "Field of view",
+    Default = 70, Min = 30, Max = 120, Rounding = 0,
+    Suffix = "°",
+})
+
+LightingGroup:AddToggle("Fullbright", {
+    Text = "Fullbright",
+    Default = false,
+    Tooltip = "Brightens the map, removes fog and global shadows",
+    Callback = function(enabled)
+        if not enabled then restoreFullbright() end
+    end,
+})
+
+-- Reapplied every frame because games often reset these values themselves
+CameraConnection = RunService.RenderStepped:Connect(function()
+    if Toggles.FovEnabled.Value then applyFov() end
+    if Toggles.Fullbright.Value then applyFullbright() end
+end)
+
+-- ===== Bypass tab =====
+local RED = "rgb(255,60,60)"
+local function red(text)
+    return string.format('<font color="%s">%s</font>', RED, text)
+end
+
+local BypassGroup = Tabs.Bypass:AddLeftGroupbox("Bypass")
+
+-- ----- Anticheat Bypass (Adonis) -----
+-- Hooks are installed once and gated by the toggle, so switching it off passes calls through unchanged.
+local AdonisHooksInstalled = false
+local AdonisHookedCount = 0
+
+local function installAdonisHooks()
+    if AdonisHooksInstalled then return true, AdonisHookedCount end
+    if not (getgc and hookfunction and newcclosure and hookmetamethod and getnamecallmethod and checkcaller) then
+        return false, "executor is missing getgc / hookfunction / newcclosure / hookmetamethod / getnamecallmethod / checkcaller"
+    end
+
+    local isOwnClosure = isexecutorclosure or function() return false end
+
+    -- Unverified assumption: the Adonis client keeps a table with a function field named "Detected".
+    local hooked = 0
+    for _, obj in ipairs(getgc(true)) do
+        if typeof(obj) == "table" then
+            local detected = rawget(obj, "Detected")
+            if typeof(detected) == "function" and not isOwnClosure(detected) then
+                local original
+                original = hookfunction(detected, newcclosure(function(...)
+                    if Toggles.AnticheatBypass and Toggles.AnticheatBypass.Value then
+                        return true
+                    end
+                    return original(...)
+                end))
+                hooked += 1
+            end
+        end
+    end
+
+    -- Drop Kick calls on the local player that did not come from this script.
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        if Toggles.AnticheatBypass and Toggles.AnticheatBypass.Value
+            and self == LocalPlayer and getnamecallmethod() == "Kick" and not checkcaller() then
+            return
+        end
+        return oldNamecall(self, ...)
+    end))
+
+    AdonisHooksInstalled = true
+    AdonisHookedCount = hooked
+    return true, hooked
+end
+
+BypassGroup:AddToggle("AnticheatBypass", {
+    Text = red("Anticheat Bypass"),
+    Default = false,
+    Callback = function(enabled)
+        if not enabled then return end
+        local ok, success, info = pcall(installAdonisHooks)
+        if not ok or not success then
+            Toggles.AnticheatBypass:SetValue(false)
+            Library:Notify({
+                Title = "Anticheat Bypass",
+                Description = "Failed: " .. tostring(ok and info or success),
+                Time = 6,
+            })
+            return
+        end
+        Library:Notify({
+            Title = "Anticheat Bypass",
+            Description = (info > 0) and ("Hooked " .. info .. " Detected function(s)")
+                or "No Detected function found: this game may not run Adonis, only the Kick block is active",
+            Time = 5,
+        })
+    end,
+})
+
+-- ----- Velocity Manipulation (noclip, slow) -----
+local OriginalCollide = {}   -- [BasePart] = original CanCollide
+local VelocityConnection
+
+local function restoreCollisions()
+    for part, canCollide in pairs(OriginalCollide) do
+        if part.Parent then part.CanCollide = canCollide end
+    end
+    table.clear(OriginalCollide)
+end
+
+local function velocityStop()
+    if VelocityConnection then
+        VelocityConnection:Disconnect()
+        VelocityConnection = nil
+    end
+    restoreCollisions()
+end
+
+local function velocityStart()
+    velocityStop()
+    VelocityConnection = RunService.Stepped:Connect(function()
+        local character = LocalPlayer.Character
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not (root and humanoid) or humanoid.Health <= 0 then return end
+
+        for _, part in ipairs(character:GetDescendants()) do
+            if part:IsA("BasePart") then
+                if OriginalCollide[part] == nil then OriginalCollide[part] = part.CanCollide end
+                part.CanCollide = false
+            end
+        end
+
+        local speed = Options.VelocitySpeed.Value
+        local move = humanoid.MoveDirection
+        local vertical = 0
+        if not UserInputService:GetFocusedTextBox() then
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then vertical += 1 end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then vertical -= 1 end
+        end
+        root.AssemblyLinearVelocity = Vector3.new(move.X * speed, vertical * speed, move.Z * speed)
+    end)
+end
+
+BypassGroup:AddToggle("VelocityManipulation", {
+    Text = red("Velocity Manipulation"),
+    Default = false,
+    Tooltip = "Noclip at a capped speed. Space = up, Left Ctrl = down",
+    Callback = function(enabled)
+        if enabled then velocityStart() else velocityStop() end
+    end,
+})
+
+BypassGroup:AddSlider("VelocitySpeed", {
+    Text = "Max speed",
+    Default = 6, Min = 1, Max = 16, Rounding = 1,
+    Suffix = " st/s",
+    Tooltip = "Uncalibrated: the game's detection threshold is unknown, lower is safer",
+})
+
+-- ===== Changelog tab =====
+local ChangelogGroup = Tabs.Changelog:AddLeftGroupbox("Changelog")
+for _, line in ipairs(CHANGELOG) do
+    ChangelogGroup:AddLabel(line)
+end
+
+-- ===== UI Settings tab =====
+local MenuGroup = Tabs.Settings:AddLeftGroupbox("Menu")
+
+MenuGroup:AddToggle("KeybindMenuOpen", {
+    Default = Library.KeybindFrame.Visible,
+    Text = "Open keybind menu",
+    Callback = function(value) Library.KeybindFrame.Visible = value end,
+})
+MenuGroup:AddToggle("ShowCustomCursor", {
+    Text = "Custom cursor",
+    Default = true,
+    Callback = function(value) Library.ShowCustomCursor = value end,
+})
+MenuGroup:AddDivider()
+MenuGroup:AddLabel("Menu bind"):AddKeyPicker("MenuKeybind", {
+    Default = "RightShift", NoUI = true, Text = "Menu keybind",
+})
+MenuGroup:AddButton("Unload", function() Library:Unload() end)
+
+Library.ToggleKeybind = Options.MenuKeybind
+
+Library:OnUnload(function()
+    speedhackStop()
+    forceFovStop()
+    larryStop()
+    if CameraConnection then CameraConnection:Disconnect() end
+    restoreFov()
+    restoreFullbright()
+    velocityStop()
+    -- Adonis hooks stay installed after unload; they pass calls through once the toggle no longer exists
+end)
+
+ThemeManager:SetLibrary(Library)
+SaveManager:SetLibrary(Library)
+SaveManager:IgnoreThemeSettings()
+SaveManager:SetIgnoreIndexes({ "MenuKeybind" })
+ThemeManager:SetFolder("67kTools")
+SaveManager:SetFolder("67kTools/main")
+SaveManager:BuildConfigSection(Tabs.Settings)
+ThemeManager:ApplyToTab(Tabs.Settings)
+SaveManager:LoadAutoloadConfig()4
