@@ -52,9 +52,9 @@ local Lighting         = game:GetService("Lighting")
 
 local Window = Library:CreateWindow({
     Title = "N0EZ HUB",
-    Footer = "litr",
+    Footer = "1.1",
     NotifySide = "Right",
-    ShowCustomCursor = false,
+    ShowCustomCursor = true,
 })
 
 local Tabs = {
