@@ -4,7 +4,7 @@
 local CHANGELOG = {
     "v1.0 - Initial release: Main, Player, ESP, Camera, Bypass tabs",
     "v1.0 - Larry ESP: red box, tracer, distance text on model \"Mutant\"",
-    "v1.0 - Player ESP: blue box, tracer, username text on other players",
+    "v1.0 - Player ESP: blue box, tracer, username text on other players (Head/HumanoidRootPart based)",
     "v1.0 - Camera: custom FOV, Fullbright",
     "v1.0 - Bypass: Anticheat Bypass (Adonis), Bypass Closet QTE, Velocity Manipulation (noclip)",
     "v1.0 - Player: Speedhack (tpwalk), Force FOV",
@@ -51,8 +51,8 @@ local UserInputService = game:GetService("UserInputService")
 local Lighting         = game:GetService("Lighting")
 
 local Window = Library:CreateWindow({
-    Title = "N0EZ HUB",
-    Footer = "1.1",
+    Title = "67k Tools",
+    Footer = "Obsidian template",
     NotifySide = "Right",
     ShowCustomCursor = true,
 })
@@ -196,11 +196,30 @@ local function espHide(entry)
     entry.Text.Visible = false
 end
 
--- Computes the on-screen box bounds, tracer end point and distance for one model.
--- Returns nil if the model is invalid or fully off-screen.
-local function espCompute(camera, origin, model)
+local function espDrawBox(entry, origin, minX, minY, maxX, maxY, distance, labelText)
+    local centerX = (minX + maxX) / 2
+
+    entry.Box.Position = Vector2.new(minX, minY)
+    entry.Box.Size = Vector2.new(maxX - minX, maxY - minY)
+    entry.Box.Visible = true
+
+    entry.Tracer.From = origin
+    entry.Tracer.To = Vector2.new(centerX, maxY)
+    entry.Tracer.Visible = true
+
+    entry.Text.Text = string.format("%s (%d studs)", labelText, math.floor(distance + 0.5))
+    entry.Text.Position = Vector2.new(centerX, minY - 16)
+    entry.Text.Visible = true
+end
+
+-- Used for Larry ESP: encloses every part of the model. Fine for a fixed, non-humanoid model,
+-- but inflates badly on humanoid characters wearing accessories (see espApplyCharacter below).
+local function espApplyModel(camera, origin, entry, model, labelText)
     local ok, cf, size = pcall(model.GetBoundingBox, model)
-    if not ok or size.Magnitude <= 0 then return nil end
+    if not ok or size.Magnitude <= 0 then
+        espHide(entry)
+        return
+    end
 
     local minX, minY = math.huge, math.huge
     local maxX, maxY = -math.huge, -math.huge
@@ -225,32 +244,56 @@ local function espCompute(camera, origin, model)
     local finite = minX == minX and minY == minY and maxX == maxX and maxY == maxY
         and math.abs(minX) < 1e6 and math.abs(minY) < 1e6
         and math.abs(maxX) < 1e6 and math.abs(maxY) < 1e6
-    if not allInFront or not finite then return nil end
-
-    local distance = (camera.CFrame.Position - cf.Position).Magnitude
-    return minX, minY, maxX, maxY, distance
-end
-
-local function espApply(camera, origin, entry, model, labelText)
-    local minX, minY, maxX, maxY, distance = espCompute(camera, origin, model)
-    if not minX then
+    if not allInFront or not finite then
         espHide(entry)
         return
     end
 
-    local centerX = (minX + maxX) / 2
+    local distance = (camera.CFrame.Position - cf.Position).Magnitude
+    espDrawBox(entry, origin, minX, minY, maxX, maxY, distance, labelText)
+end
 
-    entry.Box.Position = Vector2.new(minX, minY)
-    entry.Box.Size = Vector2.new(maxX - minX, maxY - minY)
-    entry.Box.Visible = true
+-- Used for Player ESP: reads Head and HumanoidRootPart directly instead of enclosing the whole
+-- model, so hats, tools and other accessories can't inflate or offset the box.
+-- LEG_OFFSET_STUDS (how far the feet sit below HumanoidRootPart) and BOX_WIDTH_RATIO (box width
+-- as a fraction of box height) are uncalibrated guesses for a standard R15 rig; confirm both
+-- against this game's actual rig in ReClass or by eyeballing the box against a character.
+local LEG_OFFSET_STUDS = 3.0
+local BOX_WIDTH_RATIO  = 0.55
 
-    entry.Tracer.From = origin
-    entry.Tracer.To = Vector2.new(centerX, maxY)
-    entry.Tracer.Visible = true
+local function espApplyCharacter(camera, origin, entry, character, labelText)
+    local head = character:FindFirstChild("Head")
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if not (head and root) then
+        espHide(entry)
+        return
+    end
 
-    entry.Text.Text = string.format("%s (%d studs)", labelText, math.floor(distance + 0.5))
-    entry.Text.Position = Vector2.new(centerX, minY - 16)
-    entry.Text.Visible = true
+    local topWorld    = head.Position + Vector3.new(0, 0.5, 0)
+    local bottomWorld = root.Position - Vector3.new(0, LEG_OFFSET_STUDS, 0)
+
+    local topPoint = camera:WorldToViewportPoint(topWorld)
+    local bottomPoint = camera:WorldToViewportPoint(bottomWorld)
+    if topPoint.Z <= 0 or bottomPoint.Z <= 0 then
+        espHide(entry)
+        return
+    end
+
+    local minY = math.min(topPoint.Y, bottomPoint.Y)
+    local maxY = math.max(topPoint.Y, bottomPoint.Y)
+    local screenHeight = maxY - minY
+    if screenHeight <= 0 then
+        espHide(entry)
+        return
+    end
+
+    local centerX = (topPoint.X + bottomPoint.X) / 2
+    local halfWidth = (screenHeight * BOX_WIDTH_RATIO) / 2
+    local minX = centerX - halfWidth
+    local maxX = centerX + halfWidth
+
+    local distance = (camera.CFrame.Position - root.Position).Magnitude
+    espDrawBox(entry, origin, minX, minY, maxX, maxY, distance, labelText)
 end
 
 local EspGroup = Tabs.ESP:AddLeftGroupbox("ESP")
@@ -283,7 +326,7 @@ local function larryRender()
     local viewport = camera.ViewportSize
     local origin = Vector2.new(viewport.X / 2, viewport.Y)
     for model, entry in pairs(LarryEntries) do
-        espApply(camera, origin, entry, model, "LARRY")
+        espApplyModel(camera, origin, entry, model, "LARRY")
     end
 end
 
@@ -358,7 +401,7 @@ local function playerEspRender()
     for player, entry in pairs(PlayerEspEntries) do
         local character = player.Character
         if character and character.Parent then
-            espApply(camera, origin, entry, character, player.Name)
+            espApplyCharacter(camera, origin, entry, character, player.Name)
         else
             espHide(entry)
         end
