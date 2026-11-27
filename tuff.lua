@@ -3,9 +3,10 @@
 -- ===== Changelog: edit this list on updates =====
 local CHANGELOG = {
     "v1.0 - Initial release: Main, Player, ESP, Camera, Bypass tabs",
-    "v1.0 - Larry ESP: box, tracer, distance text on model \"Mutant\"",
+    "v1.0 - Larry ESP: red box, tracer, distance text on model \"Mutant\"",
+    "v1.0 - Player ESP: blue box, tracer, username text on other players",
     "v1.0 - Camera: custom FOV, Fullbright",
-    "v1.0 - Bypass: Anticheat Bypass (Adonis), Velocity Manipulation (noclip)",
+    "v1.0 - Bypass: Anticheat Bypass (Adonis), Bypass Closet QTE, Velocity Manipulation (noclip)",
     "v1.0 - Player: Speedhack (tpwalk), Force FOV",
 }
 
@@ -50,10 +51,10 @@ local UserInputService = game:GetService("UserInputService")
 local Lighting         = game:GetService("Lighting")
 
 local Window = Library:CreateWindow({
-    Title = "67k Tools",
-    Footer = "Obsidian template",
+    Title = "N0EZ HUB",
+    Footer = "litr",
     NotifySide = "Right",
-    ShowCustomCursor = true,
+    ShowCustomCursor = false,
 })
 
 local Tabs = {
@@ -152,13 +153,8 @@ PlayerGroup:AddSlider("ForceFovValue", {
 })
 
 -- ===== ESP tab =====
-local LARRY_MODEL_NAME  = "Mutant"
-local LARRY_COLOR       = Color3.fromRGB(255, 0, 0)
-local LARRY_MAX_TRACKED = 100
-
-local LarryEntries = {}        -- [Model] = { Box, Tracer, Text }
-local LarryTrackedCount = 0
-local LarryConnections = {}
+local LARRY_ESP_COLOR  = Color3.fromRGB(255, 0, 0)
+local PLAYER_ESP_COLOR = Color3.fromRGB(0, 120, 255)
 
 local function destroyDrawing(drawing)
     if not pcall(function() drawing:Remove() end) then
@@ -166,45 +162,119 @@ local function destroyDrawing(drawing)
     end
 end
 
-local function larryAddModel(model)
-    if LarryEntries[model] or LarryTrackedCount >= LARRY_MAX_TRACKED then return end
-
+local function espCreateEntry(color)
     local box = Drawing.new("Square")
     box.Filled = false
     box.Thickness = 1.5
-    box.Color = LARRY_COLOR
+    box.Color = color
     box.Visible = false
 
     local tracer = Drawing.new("Line")
     tracer.Thickness = 1.5
-    tracer.Color = LARRY_COLOR
+    tracer.Color = color
     tracer.Visible = false
 
     local text = Drawing.new("Text")
     text.Center = true
     text.Outline = true
     text.Size = 14
-    text.Color = LARRY_COLOR
+    text.Color = color
     text.Visible = false
 
-    LarryEntries[model] = { Box = box, Tracer = tracer, Text = text }
+    return { Box = box, Tracer = tracer, Text = text }
+end
+
+local function espDestroyEntry(entry)
+    destroyDrawing(entry.Box)
+    destroyDrawing(entry.Tracer)
+    destroyDrawing(entry.Text)
+end
+
+local function espHide(entry)
+    entry.Box.Visible = false
+    entry.Tracer.Visible = false
+    entry.Text.Visible = false
+end
+
+-- Computes the on-screen box bounds, tracer end point and distance for one model.
+-- Returns nil if the model is invalid or fully off-screen.
+local function espCompute(camera, origin, model)
+    local ok, cf, size = pcall(model.GetBoundingBox, model)
+    if not ok or size.Magnitude <= 0 then return nil end
+
+    local minX, minY = math.huge, math.huge
+    local maxX, maxY = -math.huge, -math.huge
+    local allInFront = true
+    for ix = -1, 1, 2 do
+        for iy = -1, 1, 2 do
+            for iz = -1, 1, 2 do
+                local corner = cf * CFrame.new(size.X / 2 * ix, size.Y / 2 * iy, size.Z / 2 * iz)
+                local point = camera:WorldToViewportPoint(corner.Position)
+                if point.Z <= 0 then
+                    allInFront = false
+                else
+                    minX = math.min(minX, point.X)
+                    minY = math.min(minY, point.Y)
+                    maxX = math.max(maxX, point.X)
+                    maxY = math.max(maxY, point.Y)
+                end
+            end
+        end
+    end
+
+    local finite = minX == minX and minY == minY and maxX == maxX and maxY == maxY
+        and math.abs(minX) < 1e6 and math.abs(minY) < 1e6
+        and math.abs(maxX) < 1e6 and math.abs(maxY) < 1e6
+    if not allInFront or not finite then return nil end
+
+    local distance = (camera.CFrame.Position - cf.Position).Magnitude
+    return minX, minY, maxX, maxY, distance
+end
+
+local function espApply(camera, origin, entry, model, labelText)
+    local minX, minY, maxX, maxY, distance = espCompute(camera, origin, model)
+    if not minX then
+        espHide(entry)
+        return
+    end
+
+    local centerX = (minX + maxX) / 2
+
+    entry.Box.Position = Vector2.new(minX, minY)
+    entry.Box.Size = Vector2.new(maxX - minX, maxY - minY)
+    entry.Box.Visible = true
+
+    entry.Tracer.From = origin
+    entry.Tracer.To = Vector2.new(centerX, maxY)
+    entry.Tracer.Visible = true
+
+    entry.Text.Text = string.format("%s (%d studs)", labelText, math.floor(distance + 0.5))
+    entry.Text.Position = Vector2.new(centerX, minY - 16)
+    entry.Text.Visible = true
+end
+
+local EspGroup = Tabs.ESP:AddLeftGroupbox("ESP")
+
+-- ----- Larry ESP (model "Mutant") -----
+local LARRY_MODEL_NAME  = "Mutant"
+local LARRY_MAX_TRACKED = 100
+
+local LarryEntries = {}        -- [Model] = entry
+local LarryTrackedCount = 0
+local LarryConnections = {}
+
+local function larryAddModel(model)
+    if LarryEntries[model] or LarryTrackedCount >= LARRY_MAX_TRACKED then return end
+    LarryEntries[model] = espCreateEntry(LARRY_ESP_COLOR)
     LarryTrackedCount += 1
 end
 
 local function larryRemoveModel(model)
     local entry = LarryEntries[model]
     if not entry then return end
-    destroyDrawing(entry.Box)
-    destroyDrawing(entry.Tracer)
-    destroyDrawing(entry.Text)
+    espDestroyEntry(entry)
     LarryEntries[model] = nil
     LarryTrackedCount -= 1
-end
-
-local function larryHide(entry)
-    entry.Box.Visible = false
-    entry.Tracer.Visible = false
-    entry.Text.Visible = false
 end
 
 local function larryRender()
@@ -212,56 +282,8 @@ local function larryRender()
     if not camera then return end
     local viewport = camera.ViewportSize
     local origin = Vector2.new(viewport.X / 2, viewport.Y)
-
     for model, entry in pairs(LarryEntries) do
-        local ok, cf, size = pcall(model.GetBoundingBox, model)
-        if not ok or size.Magnitude <= 0 then
-            larryHide(entry)
-            continue
-        end
-
-        local minX, minY = math.huge, math.huge
-        local maxX, maxY = -math.huge, -math.huge
-        local allInFront = true
-        for ix = -1, 1, 2 do
-            for iy = -1, 1, 2 do
-                for iz = -1, 1, 2 do
-                    local corner = cf * CFrame.new(size.X / 2 * ix, size.Y / 2 * iy, size.Z / 2 * iz)
-                    local point = camera:WorldToViewportPoint(corner.Position)
-                    if point.Z <= 0 then
-                        allInFront = false
-                    else
-                        minX = math.min(minX, point.X)
-                        minY = math.min(minY, point.Y)
-                        maxX = math.max(maxX, point.X)
-                        maxY = math.max(maxY, point.Y)
-                    end
-                end
-            end
-        end
-
-        local finite = minX == minX and minY == minY and maxX == maxX and maxY == maxY
-            and math.abs(minX) < 1e6 and math.abs(minY) < 1e6
-            and math.abs(maxX) < 1e6 and math.abs(maxY) < 1e6
-        if not allInFront or not finite then
-            larryHide(entry)
-            continue
-        end
-
-        local centerX = (minX + maxX) / 2
-        local distance = (camera.CFrame.Position - cf.Position).Magnitude
-
-        entry.Box.Position = Vector2.new(minX, minY)
-        entry.Box.Size = Vector2.new(maxX - minX, maxY - minY)
-        entry.Box.Visible = true
-
-        entry.Tracer.From = origin
-        entry.Tracer.To = Vector2.new(centerX, maxY)
-        entry.Tracer.Visible = true
-
-        entry.Text.Text = string.format("LARRY (%d studs)", math.floor(distance + 0.5))
-        entry.Text.Position = Vector2.new(centerX, minY - 16)
-        entry.Text.Visible = true
+        espApply(camera, origin, entry, model, "LARRY")
     end
 end
 
@@ -289,8 +311,6 @@ local function larryStart()
     table.insert(LarryConnections, RunService.RenderStepped:Connect(larryRender))
 end
 
-local EspGroup = Tabs.ESP:AddLeftGroupbox("ESP")
-
 EspGroup:AddToggle("LarryEsp", {
     Text = "Larry ESP",
     Default = false,
@@ -310,6 +330,76 @@ EspGroup:AddToggle("LarryEsp", {
             larryStop()
             Toggles.LarryEsp:SetValue(false)
             Library:Notify({ Title = "Larry ESP", Description = "Failed: " .. tostring(err), Time = 6 })
+        end
+    end,
+})
+
+-- ----- Player ESP (other players) -----
+local PlayerEspEntries = {}       -- [Player] = entry
+local PlayerEspConnections = {}
+
+local function playerEspAdd(player)
+    if player == LocalPlayer or PlayerEspEntries[player] then return end
+    PlayerEspEntries[player] = espCreateEntry(PLAYER_ESP_COLOR)
+end
+
+local function playerEspRemove(player)
+    local entry = PlayerEspEntries[player]
+    if not entry then return end
+    espDestroyEntry(entry)
+    PlayerEspEntries[player] = nil
+end
+
+local function playerEspRender()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+    local viewport = camera.ViewportSize
+    local origin = Vector2.new(viewport.X / 2, viewport.Y)
+    for player, entry in pairs(PlayerEspEntries) do
+        local character = player.Character
+        if character and character.Parent then
+            espApply(camera, origin, entry, character, player.Name)
+        else
+            espHide(entry)
+        end
+    end
+end
+
+local function playerEspStop()
+    for _, connection in ipairs(PlayerEspConnections) do connection:Disconnect() end
+    table.clear(PlayerEspConnections)
+    for player in pairs(PlayerEspEntries) do playerEspRemove(player) end
+end
+
+local function playerEspStart()
+    playerEspStop()
+    for _, player in ipairs(Players:GetPlayers()) do
+        playerEspAdd(player)
+    end
+    table.insert(PlayerEspConnections, Players.PlayerAdded:Connect(playerEspAdd))
+    table.insert(PlayerEspConnections, Players.PlayerRemoving:Connect(playerEspRemove))
+    table.insert(PlayerEspConnections, RunService.RenderStepped:Connect(playerEspRender))
+end
+
+EspGroup:AddToggle("PlayerEsp", {
+    Text = "Player ESP",
+    Default = false,
+    Tooltip = "Blue box, tracer and username text on every other player",
+    Callback = function(enabled)
+        if not enabled then
+            playerEspStop()
+            return
+        end
+        if not (Drawing and Drawing.new) then
+            Toggles.PlayerEsp:SetValue(false)
+            Library:Notify({ Title = "Player ESP", Description = "Your executor has no Drawing library", Time = 5 })
+            return
+        end
+        local ok, err = pcall(playerEspStart)
+        if not ok then
+            playerEspStop()
+            Toggles.PlayerEsp:SetValue(false)
+            Library:Notify({ Title = "Player ESP", Description = "Failed: " .. tostring(err), Time = 6 })
         end
     end,
 })
@@ -470,6 +560,38 @@ BypassGroup:AddToggle("AnticheatBypass", {
     end,
 })
 
+-- ----- Bypass Closet QTE -----
+-- One-shot and irreversible: once the remote is destroyed, disabling the toggle does nothing.
+BypassGroup:AddToggle("BypassClosetQte", {
+    Text = red("Bypass Closet QTE"),
+    Default = false,
+    Tooltip = "Destroys the ClosetQTEFailed remote so the server can no longer fire it. Irreversible until you rejoin.",
+    Callback = function(enabled)
+        if not enabled then return end
+
+        local remotes = game.ReplicatedStorage:FindFirstChild("Remotes")
+        local remote = remotes and remotes:FindFirstChild("ClosetQTEFailed")
+        if not remote then
+            Toggles.BypassClosetQte:SetValue(false)
+            Library:Notify({
+                Title = "Bypass Closet QTE",
+                Description = "ReplicatedStorage.Remotes.ClosetQTEFailed not found (already destroyed or path is different)",
+                Time = 6,
+            })
+            return
+        end
+
+        local ok, err = pcall(function() remote:Destroy() end)
+        if not ok then
+            Toggles.BypassClosetQte:SetValue(false)
+            Library:Notify({ Title = "Bypass Closet QTE", Description = "Failed: " .. tostring(err), Time = 6 })
+            return
+        end
+
+        Library:Notify({ Title = "Bypass Closet QTE", Description = "ClosetQTEFailed destroyed", Time = 4 })
+    end,
+})
+
 -- ----- Velocity Manipulation (noclip, slow) -----
 local OriginalCollide = {}   -- [BasePart] = original CanCollide
 local VelocityConnection
@@ -562,11 +684,13 @@ Library:OnUnload(function()
     speedhackStop()
     forceFovStop()
     larryStop()
+    playerEspStop()
     if CameraConnection then CameraConnection:Disconnect() end
     restoreFov()
     restoreFullbright()
     velocityStop()
     -- Adonis hooks stay installed after unload; they pass calls through once the toggle no longer exists
+    -- Bypass Closet QTE's effect (remote destroyed) also persists after unload
 end)
 
 ThemeManager:SetLibrary(Library)
