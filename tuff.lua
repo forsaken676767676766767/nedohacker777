@@ -1,4 +1,30 @@
+-- ЕСЛИ ТЫ ЭТО ЧИТАЕШ, ТО Я ТЕБЯ НЕНАВИЖУ /IF YOURE READING THIS, THEN I HATE YOU
 -- N0EZ HUB (Luau), Obsidian UI
+
+-- ===== Console Print =====
+print("N0EZ HUB - Loading, Wait around 10 seconds to load. Might take some time!")
+print("join https://discord.gg/EDGzDkQAN")
+
+-- ===== Executor check =====
+do
+    local ok, executorName = pcall(function()
+        if identifyexecutor then
+            return identifyexecutor()
+        end
+        return nil
+    end)
+
+    if ok and executorName and string.find(string.lower(executorName), "xeno", 1, true) then
+        local KickPlayers = game:GetService("Players")
+        local KickLocalPlayer = KickPlayers.LocalPlayer
+        if not KickLocalPlayer then
+            KickPlayers.PlayerAdded:Wait()
+            KickLocalPlayer = KickPlayers.LocalPlayer
+        end
+        KickLocalPlayer:Kick("N0EZ HUB - Xeno not supported! Try solara, if doesnt load after 30 seconds on solara, try using other executors!")
+        return
+    end
+end
 
 -- ===== Changelog: edit this list on updates =====
 local CHANGELOG = {
@@ -808,4 +834,4 @@ ThemeManager:SetFolder("67kTools")
 SaveManager:SetFolder("67kTools/main")
 SaveManager:BuildConfigSection(Tabs.Settings)
 ThemeManager:ApplyToTab(Tabs.Settings)
-SaveManager:LoadAutoloadConfig()
+SaveManager:LoadAutoloadConfig()c
