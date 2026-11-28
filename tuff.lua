@@ -6,7 +6,7 @@ local CHANGELOG = {
     "v1.0 - Larry ESP: red box, tracer, distance text on model \"Mutant\"",
     "v1.0 - Player ESP: blue box, tracer, username text on other players (Head/HumanoidRootPart based)",
     "v1.0 - Camera: custom FOV, Fullbright",
-    "v1.0 - Bypass: Anticheat Bypass (Adonis), Bypass Closet QTE, Velocity Manipulation (noclip)",
+    "v1.0 - Bypass: Anticheat Bypass (Adonis), Bypass Closet QTE, Anti Cold, Infinite O2, Velocity Manipulation (noclip)",
     "v1.0 - Player: Speedhack (tpwalk), Force FOV",
 }
 
@@ -635,6 +635,70 @@ BypassGroup:AddToggle("BypassClosetQte", {
     end,
 })
 
+-- ----- Anti Cold -----
+-- One-shot and irreversible: once the remote is destroyed, disabling the toggle does nothing.
+BypassGroup:AddToggle("AntiCold", {
+    Text = red("Anti Cold"),
+    Default = false,
+    Tooltip = "credits to nullhub/zx_zf",
+    Callback = function(enabled)
+        if not enabled then return end
+
+        local remote = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+        remote = remote and remote:FindFirstChild("Frostbite")
+        if not remote then
+            Toggles.AntiCold:SetValue(false)
+            Library:Notify({
+                Title = "Anti Cold",
+                Description = "ReplicatedStorage.Remotes.Frostbite not found (already destroyed or path is different)",
+                Time = 6,
+            })
+            return
+        end
+
+        local ok, err = pcall(function() remote:Destroy() end)
+        if not ok then
+            Toggles.AntiCold:SetValue(false)
+            Library:Notify({ Title = "Anti Cold", Description = "Failed: " .. tostring(err), Time = 6 })
+            return
+        end
+
+        Library:Notify({ Title = "Anti Cold", Description = "Frostbite destroyed", Time = 4 })
+    end,
+})
+
+-- ----- Infinite O2 -----
+-- One-shot and irreversible: once the remote is destroyed, disabling the toggle does nothing.
+BypassGroup:AddToggle("InfiniteO2", {
+    Text = red("Infinite O2"),
+    Default = false,
+    Tooltip = "credits to nullhub/zx_zf",
+    Callback = function(enabled)
+        if not enabled then return end
+
+        local remote = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+        remote = remote and remote:FindFirstChild("Asphyxia")
+        if not remote then
+            Toggles.InfiniteO2:SetValue(false)
+            Library:Notify({
+                Title = "Infinite O2",
+                Description = "ReplicatedStorage.Remotes.Asphyxia not found (already destroyed or path is different)",
+                Time = 6,
+            })
+            return
+        end
+
+        local ok, err = pcall(function() remote:Destroy() end)
+        if not ok then
+            Toggles.InfiniteO2:SetValue(false)
+            Library:Notify({ Title = "Infinite O2", Description = "Failed: " .. tostring(err), Time = 6 })
+            return
+        end
+
+        Library:Notify({ Title = "Infinite O2", Description = "Asphyxia destroyed", Time = 4 })
+    end,
+})
+
 -- ----- Velocity Manipulation (noclip, slow) -----
 local OriginalCollide = {}   -- [BasePart] = original CanCollide
 local VelocityConnection
@@ -733,7 +797,7 @@ Library:OnUnload(function()
     restoreFullbright()
     velocityStop()
     -- Adonis hooks stay installed after unload; they pass calls through once the toggle no longer exists
-    -- Bypass Closet QTE's effect (remote destroyed) also persists after unload
+    -- Bypass Closet QTE, Anti Cold and Infinite O2's effects (remotes destroyed) also persist after unload
 end)
 
 ThemeManager:SetLibrary(Library)
