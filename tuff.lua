@@ -1,30 +1,11 @@
--- ЕСЛИ ТЫ ЭТО ЧИТАЕШ, ТО Я ТЕБЯ НЕНАВИЖУ /IF YOURE READING THIS, THEN I HATE YOU
 -- N0EZ HUB (Luau), Obsidian UI
 
--- ===== Console Print =====
-print("N0EZ HUB - Loading, Wait around 10 seconds to load. Might take some time!")
-print("join https://discord.gg/EDGzDkQAN")
-
--- ===== Executor check =====
-do
-    local ok, executorName = pcall(function()
-        if identifyexecutor then
-            return identifyexecutor()
-        end
-        return nil
-    end)
-
-    if ok and executorName and string.find(string.lower(executorName), "xeno", 1, true) then
-        local KickPlayers = game:GetService("Players")
-        local KickLocalPlayer = KickPlayers.LocalPlayer
-        if not KickLocalPlayer then
-            KickPlayers.PlayerAdded:Wait()
-            KickLocalPlayer = KickPlayers.LocalPlayer
-        end
-        KickLocalPlayer:Kick("N0EZ HUB - Xeno not supported! Try solara, if doesnt load after 30 seconds on solara, try using other executors!")
-        return
-    end
-end
+-- ===== Services =====
+local Players           = game:GetService("Players")
+local RunService        = game:GetService("RunService")
+local UserInputService  = game:GetService("UserInputService")
+local Lighting          = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 -- ===== Changelog: edit this list on updates =====
 local CHANGELOG = {
@@ -39,14 +20,26 @@ local CHANGELOG = {
 -- ===== Game gate =====
 if not game:IsLoaded() then game.Loaded:Wait() end
 
-local ALLOWED_GAME_ID = 4987467534 -- Residence Massacre
-local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 while not LocalPlayer do
     Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
     LocalPlayer = Players.LocalPlayer
 end
 
+-- ===== Executor check =====
+do
+    local ok, executorName = pcall(function()
+        if identifyexecutor then return identifyexecutor() end
+        return nil
+    end)
+    if ok and executorName and string.find(string.lower(executorName), "xeno", 1, true) then
+        LocalPlayer:Kick("N0EZ HUB - Xeno not supported! Try solara, if doesnt load after 30 seconds on solara, try using other executors!")
+        return
+    end
+end
+
+-- ===== Game ID gate =====
+local ALLOWED_GAME_ID = 4987467534 -- Residence Massacre
 if game.GameId ~= ALLOWED_GAME_ID then
     LocalPlayer:Kick("N0EZ HUB: game not supported")
     return
@@ -72,10 +65,6 @@ local SaveManager  = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))(
 local Options = Library.Options
 local Toggles = Library.Toggles
 
-local RunService       = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local Lighting         = game:GetService("Lighting")
-
 local Window = Library:CreateWindow({
     Title = "67k Tools",
     Footer = "Obsidian template",
@@ -100,7 +89,6 @@ local Tabs = {
 -- ===== Player tab =====
 local SpeedhackConnection
 local ForceFovOriginal   -- number, nil while Force FOV is off
-local ForceFovConnection
 
 -- ----- Speedhack (tpwalk) -----
 -- Moves the character by stepping HumanoidRootPart.CFrame along the move direction each frame,
@@ -128,24 +116,14 @@ local function speedhackStart()
 end
 
 -- ----- Force FOV -----
-local function forceFovStop()
-    if ForceFovConnection then
-        ForceFovConnection:Disconnect()
-        ForceFovConnection = nil
-    end
-    local camera = workspace.CurrentCamera
-    if camera and ForceFovOriginal then camera.FieldOfView = ForceFovOriginal end
-    ForceFovOriginal = nil
+local function forceFovApply(camera)
+    if ForceFovOriginal == nil then ForceFovOriginal = camera.FieldOfView end
+    camera.FieldOfView = Options.ForceFovValue.Value
 end
 
-local function forceFovStart()
-    forceFovStop()
-    ForceFovConnection = RunService.RenderStepped:Connect(function()
-        local camera = workspace.CurrentCamera
-        if not camera then return end
-        if ForceFovOriginal == nil then ForceFovOriginal = camera.FieldOfView end
-        camera.FieldOfView = Options.ForceFovValue.Value
-    end)
+local function forceFovRestore(camera)
+    if camera and ForceFovOriginal then camera.FieldOfView = ForceFovOriginal end
+    ForceFovOriginal = nil
 end
 
 local PlayerGroup = Tabs.Player:AddLeftGroupbox("Player")
@@ -169,7 +147,7 @@ PlayerGroup:AddToggle("ForceFov", {
     Text = "Force FOV",
     Default = false,
     Callback = function(enabled)
-        if enabled then forceFovStart() else forceFovStop() end
+        if not enabled then forceFovRestore(workspace.CurrentCamera) end
     end,
 })
 PlayerGroup:AddSlider("ForceFovValue", {
@@ -315,11 +293,9 @@ local function espApplyCharacter(camera, origin, entry, character, labelText)
 
     local centerX = (topPoint.X + bottomPoint.X) / 2
     local halfWidth = (screenHeight * BOX_WIDTH_RATIO) / 2
-    local minX = centerX - halfWidth
-    local maxX = centerX + halfWidth
 
     local distance = (camera.CFrame.Position - root.Position).Magnitude
-    espDrawBox(entry, origin, minX, minY, maxX, maxY, distance, labelText)
+    espDrawBox(entry, origin, centerX - halfWidth, minY, centerX + halfWidth, maxY, distance, labelText)
 end
 
 local EspGroup = Tabs.ESP:AddLeftGroupbox("ESP")
@@ -346,16 +322,6 @@ local function larryRemoveModel(model)
     LarryTrackedCount -= 1
 end
 
-local function larryRender()
-    local camera = workspace.CurrentCamera
-    if not camera then return end
-    local viewport = camera.ViewportSize
-    local origin = Vector2.new(viewport.X / 2, viewport.Y)
-    for model, entry in pairs(LarryEntries) do
-        espApplyModel(camera, origin, entry, model, "LARRY")
-    end
-end
-
 local function larryStop()
     for _, connection in ipairs(LarryConnections) do connection:Disconnect() end
     table.clear(LarryConnections)
@@ -377,7 +343,6 @@ local function larryStart()
     table.insert(LarryConnections, workspace.DescendantRemoving:Connect(function(descendant)
         if LarryEntries[descendant] then larryRemoveModel(descendant) end
     end))
-    table.insert(LarryConnections, RunService.RenderStepped:Connect(larryRender))
 end
 
 EspGroup:AddToggle("LarryEsp", {
@@ -419,21 +384,6 @@ local function playerEspRemove(player)
     PlayerEspEntries[player] = nil
 end
 
-local function playerEspRender()
-    local camera = workspace.CurrentCamera
-    if not camera then return end
-    local viewport = camera.ViewportSize
-    local origin = Vector2.new(viewport.X / 2, viewport.Y)
-    for player, entry in pairs(PlayerEspEntries) do
-        local character = player.Character
-        if character and character.Parent then
-            espApplyCharacter(camera, origin, entry, character, player.Name)
-        else
-            espHide(entry)
-        end
-    end
-end
-
 local function playerEspStop()
     for _, connection in ipairs(PlayerEspConnections) do connection:Disconnect() end
     table.clear(PlayerEspConnections)
@@ -447,7 +397,6 @@ local function playerEspStart()
     end
     table.insert(PlayerEspConnections, Players.PlayerAdded:Connect(playerEspAdd))
     table.insert(PlayerEspConnections, Players.PlayerRemoving:Connect(playerEspRemove))
-    table.insert(PlayerEspConnections, RunService.RenderStepped:Connect(playerEspRender))
 end
 
 EspGroup:AddToggle("PlayerEsp", {
@@ -476,31 +425,18 @@ EspGroup:AddToggle("PlayerEsp", {
 -- ===== Camera tab =====
 local FovOriginal          -- number, nil while FOV override is off
 local FullbrightOriginal   -- table of saved Lighting values, nil while Fullbright is off
-local CameraConnection
 
-local function restoreFov()
-    local camera = workspace.CurrentCamera
-    if camera and FovOriginal then camera.FieldOfView = FovOriginal end
-    FovOriginal = nil
-end
-
-local function restoreFullbright()
-    if FullbrightOriginal then
-        for property, value in pairs(FullbrightOriginal) do
-            Lighting[property] = value
-        end
-    end
-    FullbrightOriginal = nil
-end
-
-local function applyFov()
-    local camera = workspace.CurrentCamera
-    if not camera then return end
+local function fovApply(camera)
     if FovOriginal == nil then FovOriginal = camera.FieldOfView end
     camera.FieldOfView = Options.FovValue.Value
 end
 
-local function applyFullbright()
+local function fovRestore(camera)
+    if camera and FovOriginal then camera.FieldOfView = FovOriginal end
+    FovOriginal = nil
+end
+
+local function fullbrightApply()
     if FullbrightOriginal == nil then
         FullbrightOriginal = {
             Brightness     = Lighting.Brightness,
@@ -519,6 +455,15 @@ local function applyFullbright()
     Lighting.OutdoorAmbient = Color3.fromRGB(178, 178, 178)
 end
 
+local function fullbrightRestore()
+    if FullbrightOriginal then
+        for property, value in pairs(FullbrightOriginal) do
+            Lighting[property] = value
+        end
+    end
+    FullbrightOriginal = nil
+end
+
 local CameraGroup   = Tabs.Camera:AddLeftGroupbox("Camera")
 local LightingGroup = Tabs.Camera:AddRightGroupbox("Lighting")
 
@@ -526,7 +471,7 @@ CameraGroup:AddToggle("FovEnabled", {
     Text = "Custom FOV",
     Default = false,
     Callback = function(enabled)
-        if not enabled then restoreFov() end
+        if not enabled then fovRestore(workspace.CurrentCamera) end
     end,
 })
 
@@ -541,14 +486,41 @@ LightingGroup:AddToggle("Fullbright", {
     Default = false,
     Tooltip = "Brightens the map, removes fog and global shadows",
     Callback = function(enabled)
-        if not enabled then restoreFullbright() end
+        if not enabled then fullbrightRestore() end
     end,
 })
 
--- Reapplied every frame because games often reset these values themselves
-CameraConnection = RunService.RenderStepped:Connect(function()
-    if Toggles.FovEnabled.Value then applyFov() end
-    if Toggles.Fullbright.Value then applyFullbright() end
+-- ===== Single per-frame render loop =====
+-- One RenderStepped connection drives every per-frame visual feature, instead of each feature
+-- owning its own connection. Order matters only for FOV vs Force FOV (see note on that tab).
+RunService.RenderStepped:Connect(function()
+    local camera = workspace.CurrentCamera
+    if not camera then return end
+
+    if Toggles.FovEnabled.Value then fovApply(camera) end
+    if Toggles.Fullbright.Value then fullbrightApply() end
+    if Toggles.ForceFov.Value then forceFovApply(camera) end
+
+    if Toggles.LarryEsp.Value then
+        local viewport = camera.ViewportSize
+        local origin = Vector2.new(viewport.X / 2, viewport.Y)
+        for model, entry in pairs(LarryEntries) do
+            espApplyModel(camera, origin, entry, model, "LARRY")
+        end
+    end
+
+    if Toggles.PlayerEsp.Value then
+        local viewport = camera.ViewportSize
+        local origin = Vector2.new(viewport.X / 2, viewport.Y)
+        for player, entry in pairs(PlayerEspEntries) do
+            local character = player.Character
+            if character and character.Parent then
+                espApplyCharacter(camera, origin, entry, character, player.Name)
+            else
+                espHide(entry)
+            end
+        end
+    end
 end)
 
 -- ===== Bypass tab =====
@@ -629,101 +601,60 @@ BypassGroup:AddToggle("AnticheatBypass", {
     end,
 })
 
--- ----- Bypass Closet QTE -----
--- One-shot and irreversible: once the remote is destroyed, disabling the toggle does nothing.
-BypassGroup:AddToggle("BypassClosetQte", {
-    Text = red("Bypass Closet QTE"),
-    Default = false,
-    Tooltip = "Destroys the ClosetQTEFailed remote so the server can no longer fire it. Irreversible until you rejoin.",
-    Callback = function(enabled)
-        if not enabled then return end
+-- ----- Shared helper for one-shot "destroy a remote" bypasses -----
+-- One-shot and irreversible by design: once the remote is destroyed, disabling the toggle does nothing.
+local function addDestroyRemoteToggle(toggleId, label, tooltip, remoteFolderName, remoteName)
+    BypassGroup:AddToggle(toggleId, {
+        Text = red(label),
+        Default = false,
+        Tooltip = tooltip,
+        Callback = function(enabled)
+            if not enabled then return end
 
-        local remotes = game.ReplicatedStorage:FindFirstChild("Remotes")
-        local remote = remotes and remotes:FindFirstChild("ClosetQTEFailed")
-        if not remote then
-            Toggles.BypassClosetQte:SetValue(false)
-            Library:Notify({
-                Title = "Bypass Closet QTE",
-                Description = "ReplicatedStorage.Remotes.ClosetQTEFailed not found (already destroyed or path is different)",
-                Time = 6,
-            })
-            return
-        end
+            local folder = ReplicatedStorage:FindFirstChild(remoteFolderName)
+            local remote = folder and folder:FindFirstChild(remoteName)
+            if not remote then
+                Toggles[toggleId]:SetValue(false)
+                Library:Notify({
+                    Title = label,
+                    Description = string.format(
+                        "ReplicatedStorage.%s.%s not found (already destroyed or path is different)",
+                        remoteFolderName, remoteName
+                    ),
+                    Time = 6,
+                })
+                return
+            end
 
-        local ok, err = pcall(function() remote:Destroy() end)
-        if not ok then
-            Toggles.BypassClosetQte:SetValue(false)
-            Library:Notify({ Title = "Bypass Closet QTE", Description = "Failed: " .. tostring(err), Time = 6 })
-            return
-        end
+            local ok, err = pcall(function() remote:Destroy() end)
+            if not ok then
+                Toggles[toggleId]:SetValue(false)
+                Library:Notify({ Title = label, Description = "Failed: " .. tostring(err), Time = 6 })
+                return
+            end
 
-        Library:Notify({ Title = "Bypass Closet QTE", Description = "ClosetQTEFailed destroyed", Time = 4 })
-    end,
-})
+            Library:Notify({ Title = label, Description = remoteName .. " destroyed", Time = 4 })
+        end,
+    })
+end
 
--- ----- Anti Cold -----
--- One-shot and irreversible: once the remote is destroyed, disabling the toggle does nothing.
-BypassGroup:AddToggle("AntiCold", {
-    Text = red("Anti Cold"),
-    Default = false,
-    Tooltip = "credits to nullhub/zx_zf",
-    Callback = function(enabled)
-        if not enabled then return end
+addDestroyRemoteToggle(
+    "BypassClosetQte", "Bypass Closet QTE",
+    "Destroys the ClosetQTEFailed remote so the server can no longer fire it. Irreversible until you rejoin.",
+    "Remotes", "ClosetQTEFailed"
+)
 
-        local remote = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
-        remote = remote and remote:FindFirstChild("Frostbite")
-        if not remote then
-            Toggles.AntiCold:SetValue(false)
-            Library:Notify({
-                Title = "Anti Cold",
-                Description = "ReplicatedStorage.Remotes.Frostbite not found (already destroyed or path is different)",
-                Time = 6,
-            })
-            return
-        end
+addDestroyRemoteToggle(
+    "AntiCold", "Anti Cold",
+    "credits to nullhub/zx_zf",
+    "Remotes", "Frostbite"
+)
 
-        local ok, err = pcall(function() remote:Destroy() end)
-        if not ok then
-            Toggles.AntiCold:SetValue(false)
-            Library:Notify({ Title = "Anti Cold", Description = "Failed: " .. tostring(err), Time = 6 })
-            return
-        end
-
-        Library:Notify({ Title = "Anti Cold", Description = "Frostbite destroyed", Time = 4 })
-    end,
-})
-
--- ----- Infinite O2 -----
--- One-shot and irreversible: once the remote is destroyed, disabling the toggle does nothing.
-BypassGroup:AddToggle("InfiniteO2", {
-    Text = red("Infinite O2"),
-    Default = false,
-    Tooltip = "credits to nullhub/zx_zf",
-    Callback = function(enabled)
-        if not enabled then return end
-
-        local remote = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
-        remote = remote and remote:FindFirstChild("Asphyxia")
-        if not remote then
-            Toggles.InfiniteO2:SetValue(false)
-            Library:Notify({
-                Title = "Infinite O2",
-                Description = "ReplicatedStorage.Remotes.Asphyxia not found (already destroyed or path is different)",
-                Time = 6,
-            })
-            return
-        end
-
-        local ok, err = pcall(function() remote:Destroy() end)
-        if not ok then
-            Toggles.InfiniteO2:SetValue(false)
-            Library:Notify({ Title = "Infinite O2", Description = "Failed: " .. tostring(err), Time = 6 })
-            return
-        end
-
-        Library:Notify({ Title = "Infinite O2", Description = "Asphyxia destroyed", Time = 4 })
-    end,
-})
+addDestroyRemoteToggle(
+    "InfiniteO2", "Infinite O2",
+    "credits to nullhub/zx_zf",
+    "Remotes", "Asphyxia"
+)
 
 -- ----- Velocity Manipulation (noclip, slow) -----
 local OriginalCollide = {}   -- [BasePart] = original CanCollide
@@ -815,12 +746,11 @@ Library.ToggleKeybind = Options.MenuKeybind
 
 Library:OnUnload(function()
     speedhackStop()
-    forceFovStop()
+    forceFovRestore(workspace.CurrentCamera)
     larryStop()
     playerEspStop()
-    if CameraConnection then CameraConnection:Disconnect() end
-    restoreFov()
-    restoreFullbright()
+    fovRestore(workspace.CurrentCamera)
+    fullbrightRestore()
     velocityStop()
     -- Adonis hooks stay installed after unload; they pass calls through once the toggle no longer exists
     -- Bypass Closet QTE, Anti Cold and Infinite O2's effects (remotes destroyed) also persist after unload
@@ -834,4 +764,4 @@ ThemeManager:SetFolder("67kTools")
 SaveManager:SetFolder("67kTools/main")
 SaveManager:BuildConfigSection(Tabs.Settings)
 ThemeManager:ApplyToTab(Tabs.Settings)
-SaveManager:LoadAutoloadConfig()c
+SaveManager:LoadAutoloadConfig()
